@@ -5,6 +5,7 @@ using System;
 #if SCPSL15
 using System.Collections.Generic;
 using System.Reflection;
+using HitINF.DisplayKit;
 #endif
 using HitINF.Services;
 using LabApi.Events.Arguments.PlayerEvents;
@@ -346,13 +347,22 @@ public static class HitboxStatsBridge
                 victim.UserId,
                 SanitizeNickname(victim.Nickname));
 
-            _service.RecordHit(
+            HitboxClassification classification = _service.RecordHit(
                 attackerKey,
                 victimKey,
                 firearmHandler.WeaponType.ToString(),
                 damage,
                 coarse,
                 hint);
+
+#if SCPSL15
+            HitboxDisplayKitHudService.NotifyHit(
+                attacker,
+                victimKey.ResolveStorageKey(),
+                victimKey.Nickname,
+                classification,
+                damage);
+#endif
         }
         catch (Exception ex)
         {

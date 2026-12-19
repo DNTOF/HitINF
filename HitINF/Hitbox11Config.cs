@@ -58,6 +58,24 @@ public sealed class Hitbox11Config
 
     /// <summary>是否允许在同进程存在 SLDataAPI 时自动挂载桥接端点（默认 true；未安装 SLDataAPI 时静默独立运行）。</summary>
     public bool SlDataApiBridgeEnabled { get; set; } = true;
+
+    /// <summary>【仅 SCP:SL 15.0】是否启用 DisplayKit 右下角 11 区命中提示 HUD（默认 true，支持热重载）。</summary>
+    public bool DisplayKitHudEnabled { get; set; } = true;
+
+    /// <summary>【仅 SCP:SL 15.0】DisplayKit 11 区命中 HUD 常亮持续时间（秒，默认 5.0，运行时钳制 [0.5, 30.0]）。</summary>
+    public float DisplayKitHudDurationSeconds { get; set; } = 5.0f;
+
+    /// <summary>【仅 SCP:SL 15.0】DisplayKit 11 区命中 HUD 渐显动画时长（秒，默认 0.7，运行时钳制 [0.0, 5.0]）。</summary>
+    public float DisplayKitHudFadeInSeconds { get; set; } = 0.7f;
+
+    /// <summary>【仅 SCP:SL 15.0】DisplayKit 11 区命中 HUD 渐隐动画时长（秒，默认 0.5，运行时钳制 [0.0, 5.0]）。</summary>
+    public float DisplayKitHudFadeOutSeconds { get; set; } = 0.5f;
+
+    /// <summary>【仅 SCP:SL 15.0】DisplayKit 11 区命中 HUD 画布排序层级 SortOrder（默认 50）。</summary>
+    public int DisplayKitHudSortOrder { get; set; } = 50;
+
+    /// <summary>【仅 SCP:SL 15.0】DisplayKit 11 区命中 HUD 整体缩放倍率（默认 1.0，运行时钳制 [0.6, 1.5]）。</summary>
+    public float DisplayKitHudScale { get; set; } = 1.0f;
 }
 
 /// <summary>配置热重载差异结果。</summary>

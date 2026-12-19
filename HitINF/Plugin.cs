@@ -5,6 +5,9 @@ using System;
 using HitINF.Api;
 using HitINF.Bridge;
 using HitINF.Capture;
+#if SCPSL15
+using HitINF.DisplayKit;
+#endif
 using HitINF.Services;
 using LabApi.Events.Arguments.ServerEvents;
 using LabApi.Features.Console;
@@ -48,6 +51,9 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
             Hitbox11Log.Warn($"[HitINF] 配置 language 值非法: \"{cfg.Language}\"，本次按 zh-CN 处理。");
 
         HitboxStatsBridge.Enable(cfg);
+#if SCPSL15
+        HitboxDisplayKitHudService.Enable(cfg);
+#endif
 
         LabApi.Events.Handlers.ServerEvents.WaitingForPlayers += OnWaitingForPlayers;
         LabApi.Events.Handlers.ServerEvents.RoundStarted += OnRoundStarted;
@@ -79,6 +85,9 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
         SafeExecute(() => LabApi.Events.Handlers.ServerEvents.RoundStarted -= OnRoundStarted);
         SafeExecute(() => LabApi.Events.Handlers.ServerEvents.RoundEnded -= OnRoundEnded);
 
+#if SCPSL15
+        SafeExecute(HitboxDisplayKitHudService.Disable);
+#endif
         SafeExecute(HitboxStatsBridge.Disable);
 
         Hitbox11Log.Info("[HitINF] 插件已停用。");
@@ -103,6 +112,9 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
                 Hitbox11Log.Warn($"[HitINF] 热重载 language 值非法: \"{Config.Language}\"，已回退 zh-CN。");
 
             HitboxStatsBridge.OnConfigReloaded(Config);
+#if SCPSL15
+            HitboxDisplayKitHudService.OnConfigReloaded(Config);
+#endif
             if (diff.Applied.Count > 0)
                 Hitbox11Log.Info($"[HitINF] 配置已热重载并立即生效: {string.Join(", ", diff.Applied)}");
             if (diff.RestartRequired.Count > 0)
@@ -118,6 +130,10 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
     {
         try { HitboxStatsBridge.OnWaitingForPlayers(); }
         catch (Exception ex) { Hitbox11Log.Debug($"[HitINF] WaitingForPlayers 异常（忽略）: {ex.Message}"); }
+#if SCPSL15
+        try { HitboxDisplayKitHudService.OnWaitingForPlayers(); }
+        catch (Exception ex) { Hitbox11Log.Debug($"[HitINF] DisplayKit HUD WaitingForPlayers 异常（忽略）: {ex.Message}"); }
+#endif
     }
 
     private static void OnRoundStarted()
@@ -130,6 +146,10 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
     {
         try { HitboxStatsBridge.OnRoundEnded(); }
         catch (Exception ex) { Hitbox11Log.Debug($"[HitINF] RoundEnded 异常（忽略）: {ex.Message}"); }
+#if SCPSL15
+        try { HitboxDisplayKitHudService.OnRoundEnded(); }
+        catch (Exception ex) { Hitbox11Log.Debug($"[HitINF] DisplayKit HUD RoundEnded 异常（忽略）: {ex.Message}"); }
+#endif
     }
 
     private static void SafeExecute(Action action)
