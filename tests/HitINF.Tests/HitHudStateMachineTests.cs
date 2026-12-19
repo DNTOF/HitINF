@@ -426,15 +426,54 @@ public sealed class HitHudStateMachineTests : IDisposable
     }
 
     [Fact]
-    public void LayoutMetrics_CardWidthStaysCompactAndMarginsAvoidNativeHud()
+    public void LayoutMetrics_SilhouetteStaysCompactAndMarginsAvoidNativeHud()
     {
         HitHudLayoutMetrics metrics = HitHudPolicy.ComputeLayout(1.0f);
-        Assert.InRange(metrics.CardWidth, 165f, 185f);
-        Assert.Equal(20f, metrics.MarginRight);
-        Assert.Equal(135f, metrics.MarginBottom);
+        Assert.InRange(metrics.SilhouetteWidth, 40f, 60f);
+        Assert.InRange(metrics.SilhouetteHeight, 108f, 116f);
+        Assert.InRange(metrics.HudWidth, 100f, 130f);
+        Assert.Equal(24f, metrics.MarginRight);
+        Assert.Equal(130f, metrics.MarginBottom);
 
         HitHudLayoutMetrics scaled = HitHudPolicy.ComputeLayout(2.5f);
         Assert.Equal(1.5f, scaled.Scale);
-        Assert.Equal(176f * 1.5f, scaled.CardWidth, 3);
+        Assert.Equal(HitHudSilhouetteData.BaseHeight * 1.5f, scaled.SilhouetteHeight, 3);
+    }
+
+    [Fact]
+    public void SilhouetteData_CoversAll11ZonesWithValidScanlineSlices()
+    {
+        HitHudSilhouetteSlice[] slices = HitHudSilhouetteData.Slices;
+        Assert.InRange(slices.Length, 90, 140);
+
+        int[] counts = new int[HitHudPolicy.ZoneCount];
+        foreach (HitHudSilhouetteSlice sl in slices)
+        {
+            int idx = (int)sl.Zone;
+            Assert.InRange(idx, 0, HitHudPolicy.ZoneCount - 1);
+            counts[idx]++;
+
+            Assert.True(sl.Width > 0f);
+            Assert.True(sl.Height > 0f);
+            Assert.True(sl.X >= 0f && sl.X + sl.Width <= HitHudSilhouetteData.BaseWidth + 0.5f);
+            Assert.True(sl.Y >= 0f && sl.Y + sl.Height <= HitHudSilhouetteData.BaseHeight + 0.5f);
+            Assert.True(sl.TopRadius >= 0f && sl.BottomRadius >= 0f);
+        }
+
+        for (int z = 0; z < HitHudPolicy.ZoneCount; z++)
+            Assert.True(counts[z] >= 4, $"Zone {(HitHudZone)z} should have curved scanline slices, got {counts[z]}");
+    }
+
+    [Fact]
+    public void CompactFooterLine_FormatsConciseNicknameHitsAndDamage()
+    {
+        var state = new HitHudSessionState();
+        state.RecordHit("t1", "D-9341", new HitboxClassification(HitboxCoarse.Limb, HitboxStatsPolicy.FineRightThigh, HitboxStatsPolicy.SourceName), 18.0, HitHudConfig.Default);
+
+        Hitbox11Localization.SetLanguage("zh-CN");
+        Assert.Equal("D-9341 · 1发 共18", state.BuildCompactFooterText());
+
+        Hitbox11Localization.SetLanguage("en");
+        Assert.Equal("D-9341 · 1h 18", state.BuildCompactFooterText());
     }
 }

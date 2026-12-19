@@ -116,76 +116,35 @@ public readonly struct HitHudConfig
     }
 }
 
-/// <summary>按缩放倍率计算后的卡片与 11 区人形解剖色块布局尺寸（像素）。</summary>
+/// <summary>按缩放倍率计算后的透明战术 HUD 与 11 区真实人体剪影布局尺寸（像素）。</summary>
 public readonly struct HitHudLayoutMetrics
 {
     public float Scale { get; }
-    public float CardWidth { get; }
+    public float HudWidth { get; }
+    public float SilhouetteWidth { get; }
+    public float SilhouetteHeight { get; }
     public float MarginRight { get; }
     public float MarginBottom { get; }
-    public float PaddingH { get; }
-    public float PaddingV { get; }
-    public float CardBorderRadius { get; }
-
-    public float TargetFontSize { get; }
     public float HitDetailFontSize { get; }
     public float SummaryFontSize { get; }
-
-    public float HeadSize { get; }
-    public float HeadRadius { get; }
-    public float ChestWidth { get; }
-    public float ChestHeight { get; }
-    public float StomachWidth { get; }
-    public float StomachHeight { get; }
-    public float UpperArmWidth { get; }
-    public float UpperArmHeight { get; }
-    public float ForearmWidth { get; }
-    public float ForearmHeight { get; }
-    public float ThighWidth { get; }
-    public float ThighHeight { get; }
-    public float CalfWidth { get; }
-    public float CalfHeight { get; }
-
-    public float PartGap { get; }
-    public float SectionGap { get; }
-    public float LimbGap { get; }
-    public float PartRadius { get; }
+    public float TopTextGap { get; }
+    public float BottomTextGap { get; }
 
     public HitHudLayoutMetrics(float scale)
     {
         Scale = HitHudPolicy.SanitizeAndClamp(scale, HitHudConfig.DefaultScale, HitHudConfig.MinScale, HitHudConfig.MaxScale);
         float s = Scale;
 
-        CardWidth = 176f * s;
-        MarginRight = 20f;
-        MarginBottom = 135f;
-        PaddingH = 9f * s;
-        PaddingV = 7f * s;
-        CardBorderRadius = 6f * s;
+        SilhouetteWidth = HitHudSilhouetteData.BaseWidth * s;
+        SilhouetteHeight = HitHudSilhouetteData.BaseHeight * s;
+        HudWidth = 124f * s;
+        MarginRight = 24f;
+        MarginBottom = 130f;
 
-        TargetFontSize = 11f * s;
-        HitDetailFontSize = 10.5f * s;
+        HitDetailFontSize = 11.0f * s;
         SummaryFontSize = 9.5f * s;
-
-        HeadSize = 24f * s;
-        HeadRadius = 12f * s;
-        ChestWidth = 40f * s;
-        ChestHeight = 28f * s;
-        StomachWidth = 36f * s;
-        StomachHeight = 24f * s;
-        UpperArmWidth = 14f * s;
-        UpperArmHeight = 26f * s;
-        ForearmWidth = 12f * s;
-        ForearmHeight = 26f * s;
-        ThighWidth = 16f * s;
-        ThighHeight = 28f * s;
-        CalfWidth = 14f * s;
-        CalfHeight = 28f * s;
-
-        PartGap = 2f * s;
-        SectionGap = 3f * s;
-        LimbGap = 4f * s;
-        PartRadius = 4f * s;
+        TopTextGap = 3.0f * s;
+        BottomTextGap = 4.0f * s;
     }
 }
 
@@ -396,6 +355,23 @@ public static class HitHudPolicy
             return core;
 
         return core + Hitbox11Localization.T(" · 粗分区", " · Coarse");
+    }
+
+    public static string FormatCompactFooterLine(string? nickname, int hitCount, double totalDamage, bool isCoarseFallback)
+    {
+        string name = TruncateNickname(nickname, 10);
+        string dmg = FormatDamageValue(totalDamage);
+        string core = Hitbox11Localization.F(
+            "{0} · {1}发 共{2}",
+            "{0} · {1}h {2}",
+            name,
+            hitCount,
+            dmg);
+
+        if (!isCoarseFallback)
+            return core;
+
+        return core + Hitbox11Localization.T(" · 粗", " · C");
     }
 }
 
@@ -664,4 +640,6 @@ public sealed class HitHudSessionState
     public string BuildHitDetailText() => HitHudPolicy.FormatHitDetailLine(LastClassification, LastHitDamage);
 
     public string BuildSummaryText() => HitHudPolicy.FormatSummaryLine(TargetHitCount, TargetTotalDamage, LastHitIsCoarseFallback);
+
+    public string BuildCompactFooterText() => HitHudPolicy.FormatCompactFooterLine(TargetNickname, TargetHitCount, TargetTotalDamage, LastHitIsCoarseFallback);
 }

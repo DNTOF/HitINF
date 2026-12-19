@@ -18,11 +18,12 @@ using Player = LabApi.Features.Wrappers.Player;
 namespace HitINF.DisplayKit;
 
 /// <summary>
-/// SCP:SL 15.0 DisplayKit 11 区人形解剖命中 HUD 运行时渲染服务（仅 15.0 构建编译）。
+/// SCP:SL 15.0 DisplayKit 11 区真实人体剪影命中 HUD 运行时渲染服务（仅 15.0 构建编译）。
 ///
 /// 工程约束：
 ///   - 全部方法均在 Unity 主线程调用；
 ///   - 仅向造成命中的真实在线攻击者单播显示；
+///   - 无黑底卡片、无矩形外框，透明悬浮于右下角，采用 11 区真实人体扫描线切片剪影；
 ///   - 显式设置所有 DisplayText.Text.Font 规避 15.0 beta TextData 脏位判定缺陷；
 ///   - DisplayCanvas.Create() 后立即进入 try/catch 并在异常时 SafeDestroy 防泄漏；
 ///   - 订阅 OnPlayerCanvasConstructed 回调补齐非零 SortOrder；
@@ -35,16 +36,14 @@ public static class HitboxDisplayKitHudService
         public int ConnectionId;
         public int PlayerId;
         public DisplayCanvas Canvas = null!;
-        public DisplayElement Card = null!;
-        public DisplayText TargetText = null!;
+        public DisplayElement HudRoot = null!;
         public DisplayText HitDetailText = null!;
-        public DisplayText SummaryText = null!;
-        public DisplayElement[] ZoneElements = new DisplayElement[HitHudPolicy.ZoneCount];
+        public DisplayText FooterText = null!;
+        public List<DisplayElement>[] ZoneSlices = new List<DisplayElement>[HitHudPolicy.ZoneCount];
         public HitHudZoneVisualState[] LastAppliedZoneStates = new HitHudZoneVisualState[HitHudPolicy.ZoneCount];
         public bool[] ZoneStateInitialized = new bool[HitHudPolicy.ZoneCount];
-        public string LastTargetText = "";
         public string LastHitDetailText = "";
-        public string LastSummaryText = "";
+        public string LastFooterText = "";
         public bool LastHitDetailHeadshot;
         public bool DetailStyleInitialized;
         public float LastAppliedOpacity = -1f;
@@ -55,26 +54,23 @@ public static class HitboxDisplayKitHudService
         public bool Destroyed;
     }
 
-    // 卡片与文本配色
-    private static readonly Color CardBgColor = new Color(0.055f, 0.068f, 0.090f, 0.80f);
-    private static readonly Color CardBorderColor = new Color(0.32f, 0.38f, 0.48f, 0.55f);
-    private static readonly Color HeaderTargetColor = new Color(0.95f, 0.96f, 0.98f, 0.96f);
-    private static readonly Color HitDetailNormalColor = new Color(1.00f, 0.66f, 0.28f, 1.00f);
-    private static readonly Color HitDetailHeadshotColor = new Color(1.00f, 0.86f, 0.36f, 1.00f);
-    private static readonly Color SummaryTextColor = new Color(0.76f, 0.81f, 0.88f, 0.92f);
+    // 战术 HUD 文本配色与描边阴影（无黑底卡片，依靠清晰阴影适配亮暗场景）
+    private static readonly Color HitDetailNormalColor = new Color(1.00f, 0.56f, 0.34f, 1.00f);
+    private static readonly Color HitDetailHeadshotColor = new Color(1.00f, 0.36f, 0.36f, 1.00f);
+    private static readonly Color FooterTextColor = new Color(0.89f, 0.92f, 0.96f, 0.90f);
 
-    // 11 区部位状态配色
-    private static readonly Color UnhitFillColor = new Color(0.18f, 0.21f, 0.26f, 0.72f);
-    private static readonly Color UnhitBorderColor = new Color(0.34f, 0.39f, 0.47f, 0.65f);
+    private static readonly TextShadow TextDropShadow = new TextShadow
+    {
+        offset = new Vector2(0.8f, 1.0f),
+        color = new Color(0f, 0f, 0f, 0.92f),
+        blurRadius = 2.0f,
+    };
 
-    private static readonly Color PrevHitFillColor = new Color(0.88f, 0.49f, 0.16f, 0.88f);
-    private static readonly Color PrevHitBorderColor = new Color(0.98f, 0.70f, 0.36f, 0.90f);
-
-    private static readonly Color LatestHitFillColor = new Color(0.98f, 0.28f, 0.16f, 0.96f);
-    private static readonly Color LatestHitBorderColor = new Color(1.00f, 0.78f, 0.52f, 1.00f);
-
-    private static readonly Color LatestHeadshotFillColor = new Color(1.00f, 0.14f, 0.18f, 1.00f);
-    private static readonly Color LatestHeadshotBorderColor = new Color(1.00f, 0.93f, 0.62f, 1.00f);
+    // 11 区真实人体剪影配色（CS / 战术 HUD 风格）
+    private static readonly Color UnhitFillColor = new Color(210f / 255f, 222f / 255f, 238f / 255f, 0.34f);
+    private static readonly Color PrevHitFillColor = new Color(249f / 255f, 115f / 255f, 22f / 255f, 0.85f);
+    private static readonly Color LatestHitFillColor = new Color(239f / 255f, 68f / 255f, 68f / 255f, 0.98f);
+    private static readonly Color LatestHeadshotFillColor = new Color(255f / 255f, 65f / 255f, 65f / 255f, 1.00f);
 
     private static readonly Dictionary<int, PlayerHudSession> Sessions = new Dictionary<int, PlayerHudSession>();
     private static readonly List<int> ScratchKeys = new List<int>();
@@ -259,6 +255,7 @@ public static class HitboxDisplayKitHudService
         HitHudConfig cfg)
     {
         HitHudLayoutMetrics metrics = HitHudPolicy.ComputeLayout(cfg.Scale);
+        float s = metrics.Scale;
         DisplayCanvas canvas = DisplayCanvas.Create();
         var session = new PlayerHudSession
         {
@@ -269,6 +266,9 @@ public static class HitboxDisplayKitHudService
             SortOrder = cfg.SortOrder,
             State = state,
         };
+
+        for (int i = 0; i < HitHudPolicy.ZoneCount; i++)
+            session.ZoneSlices[i] = new List<DisplayElement>(14);
 
         try
         {
@@ -284,129 +284,71 @@ public static class HitboxDisplayKitHudService
             canvas.Align.JustifyContent = Justify.FlexEnd;
             canvas.Align.AlignItems = Align.FlexEnd;
 
-            // 紧凑卡片容器（避开游戏原生右下角弹药/物品栏）
-            DisplayElement card = canvas.AddElement();
-            session.Card = card;
-            card.Flex.Direction = FlexDirection.Column;
-            card.Flex.Shrink = 0f;
-            card.Size.Width = new Length(metrics.CardWidth, LengthUnit.Pixel);
-            card.Spacing.MarginRight = new Length(metrics.MarginRight, LengthUnit.Pixel);
-            card.Spacing.MarginBottom = new Length(metrics.MarginBottom, LengthUnit.Pixel);
-            card.Spacing.PaddingLeft = new Length(metrics.PaddingH, LengthUnit.Pixel);
-            card.Spacing.PaddingRight = new Length(metrics.PaddingH, LengthUnit.Pixel);
-            card.Spacing.PaddingTop = new Length(metrics.PaddingV, LengthUnit.Pixel);
-            card.Spacing.PaddingBottom = new Length(metrics.PaddingV, LengthUnit.Pixel);
-            card.Background.Color = CardBgColor;
-            card.Border.Width = 1f;
-            card.Border.Color = CardBorderColor;
-            card.Border.Radius = new Length(metrics.CardBorderRadius, LengthUnit.Pixel);
-            card.Display.Opacity = state.Opacity;
+            // 完全透明的轻量悬浮根容器（无黑底、无外框，避开游戏原生右下角弹药/物品栏）
+            DisplayElement hudRoot = canvas.AddElement();
+            session.HudRoot = hudRoot;
+            hudRoot.Flex.Direction = FlexDirection.Column;
+            hudRoot.Flex.Shrink = 0f;
+            hudRoot.Align.AlignItems = Align.Center;
+            hudRoot.Spacing.MarginRight = new Length(metrics.MarginRight, LengthUnit.Pixel);
+            hudRoot.Spacing.MarginBottom = new Length(metrics.MarginBottom, LengthUnit.Pixel);
+            hudRoot.Display.Opacity = state.Opacity;
             session.LastAppliedOpacity = state.Opacity;
 
-            // 顶部紧凑标题行：目标昵称 + 命中部位与伤害增量
-            DisplayElement header = card.AddElement();
-            header.Flex.Direction = FlexDirection.Column;
-            header.Align.AlignItems = Align.Center;
-            header.Spacing.MarginBottom = new Length(metrics.SectionGap * 2f, LengthUnit.Pixel);
-
-            DisplayText targetLabel = header.AddText(state.BuildTargetText());
-            ConfigureText(targetLabel, FontType.Default, FontStyle.Bold, metrics.TargetFontSize, HeaderTargetColor);
-            targetLabel.Spacing.MarginBottom = new Length(1f * metrics.Scale, LengthUnit.Pixel);
-            session.TargetText = targetLabel;
-            session.LastTargetText = targetLabel.Content;
-
-            DisplayText detailLabel = header.AddText(state.BuildHitDetailText());
+            // 顶部紧凑命中行：{部位名} +{伤害}
+            DisplayText detailLabel = hudRoot.AddText(state.BuildHitDetailText());
             Color initialDetailColor = state.LastWasHeadshot ? HitDetailHeadshotColor : HitDetailNormalColor;
             ConfigureText(detailLabel, FontType.Default, FontStyle.Bold, metrics.HitDetailFontSize, initialDetailColor);
+            detailLabel.Spacing.MarginBottom = new Length(metrics.TopTextGap, LengthUnit.Pixel);
             session.HitDetailText = detailLabel;
             session.LastHitDetailText = detailLabel.Content;
             session.LastHitDetailHeadshot = state.LastWasHeadshot;
             session.DetailStyleInitialized = true;
 
-            // 中部：正面朝向 11 区人形解剖部位示意图
-            DisplayElement bodyRoot = card.AddElement();
-            bodyRoot.Flex.Direction = FlexDirection.Column;
-            bodyRoot.Align.AlignItems = Align.Center;
-            bodyRoot.Spacing.MarginBottom = new Length(metrics.SectionGap * 2f, LengthUnit.Pixel);
+            // 中部：11 区真实人体解剖剪影容器（绝对定位扫描线切片）
+            DisplayElement bodyBox = hudRoot.AddElement();
+            bodyBox.Flex.Shrink = 0f;
+            bodyBox.Position.Position = Position.Relative;
+            bodyBox.Size.Width = new Length(metrics.SilhouetteWidth, LengthUnit.Pixel);
+            bodyBox.Size.Height = new Length(metrics.SilhouetteHeight, LengthUnit.Pixel);
 
-            // 第 1 行：头部
-            DisplayElement headEl = CreateZoneBlock(bodyRoot, metrics.HeadSize, metrics.HeadSize, metrics.HeadRadius);
-            headEl.Spacing.MarginBottom = new Length(metrics.SectionGap, LengthUnit.Pixel);
-            session.ZoneElements[(int)HitHudZone.Head] = headEl;
+            HitHudSilhouetteSlice[] slices = HitHudSilhouetteData.Slices;
+            for (int i = 0; i < slices.Length; i++)
+            {
+                HitHudSilhouetteSlice sl = slices[i];
+                DisplayElement el = bodyBox.AddElement();
+                el.Position.Position = Position.Absolute;
+                el.Position.Left = new Length(sl.X * s, LengthUnit.Pixel);
+                el.Position.Top = new Length(sl.Y * s, LengthUnit.Pixel);
+                el.Size.Width = new Length(sl.Width * s, LengthUnit.Pixel);
+                el.Size.Height = new Length(sl.Height * s, LengthUnit.Pixel);
 
-            // 第 2 行：目标右臂（观察者左侧）+ 躯干（胸/腹）+ 目标左臂（观察者右侧）
-            DisplayElement upperRow = bodyRoot.AddElement();
-            upperRow.Flex.Direction = FlexDirection.Row;
-            upperRow.Align.JustifyContent = Justify.Center;
-            upperRow.Align.AlignItems = Align.FlexStart;
-            upperRow.Spacing.MarginBottom = new Length(metrics.SectionGap, LengthUnit.Pixel);
+                if (sl.TopRadius > 0f)
+                {
+                    Length tr = new Length(sl.TopRadius * s, LengthUnit.Pixel);
+                    el.Border.TopLeftRadius = tr;
+                    el.Border.TopRightRadius = tr;
+                }
 
-            // 目标右臂（屏幕左侧）
-            DisplayElement rightArmCol = upperRow.AddElement();
-            rightArmCol.Flex.Direction = FlexDirection.Column;
-            rightArmCol.Align.AlignItems = Align.Center;
-            rightArmCol.Spacing.MarginRight = new Length(metrics.LimbGap, LengthUnit.Pixel);
-            DisplayElement rUpperArm = CreateZoneBlock(rightArmCol, metrics.UpperArmWidth, metrics.UpperArmHeight, metrics.PartRadius);
-            rUpperArm.Spacing.MarginBottom = new Length(metrics.PartGap, LengthUnit.Pixel);
-            DisplayElement rForearm = CreateZoneBlock(rightArmCol, metrics.ForearmWidth, metrics.ForearmHeight, metrics.PartRadius);
-            session.ZoneElements[(int)HitHudZone.RightUpperArm] = rUpperArm;
-            session.ZoneElements[(int)HitHudZone.RightForearm] = rForearm;
+                if (sl.BottomRadius > 0f)
+                {
+                    Length br = new Length(sl.BottomRadius * s, LengthUnit.Pixel);
+                    el.Border.BottomLeftRadius = br;
+                    el.Border.BottomRightRadius = br;
+                }
 
-            // 躯干（胸 / 腹）
-            DisplayElement torsoCol = upperRow.AddElement();
-            torsoCol.Flex.Direction = FlexDirection.Column;
-            torsoCol.Align.AlignItems = Align.Center;
-            DisplayElement chest = CreateZoneBlock(torsoCol, metrics.ChestWidth, metrics.ChestHeight, metrics.PartRadius);
-            chest.Spacing.MarginBottom = new Length(metrics.PartGap, LengthUnit.Pixel);
-            DisplayElement stomach = CreateZoneBlock(torsoCol, metrics.StomachWidth, metrics.StomachHeight, metrics.PartRadius);
-            session.ZoneElements[(int)HitHudZone.Chest] = chest;
-            session.ZoneElements[(int)HitHudZone.Stomach] = stomach;
+                el.Background.Color = UnhitFillColor;
+                session.ZoneSlices[(int)sl.Zone].Add(el);
+            }
 
-            // 目标左臂（屏幕右侧）
-            DisplayElement leftArmCol = upperRow.AddElement();
-            leftArmCol.Flex.Direction = FlexDirection.Column;
-            leftArmCol.Align.AlignItems = Align.Center;
-            leftArmCol.Spacing.MarginLeft = new Length(metrics.LimbGap, LengthUnit.Pixel);
-            DisplayElement lUpperArm = CreateZoneBlock(leftArmCol, metrics.UpperArmWidth, metrics.UpperArmHeight, metrics.PartRadius);
-            lUpperArm.Spacing.MarginBottom = new Length(metrics.PartGap, LengthUnit.Pixel);
-            DisplayElement lForearm = CreateZoneBlock(leftArmCol, metrics.ForearmWidth, metrics.ForearmHeight, metrics.PartRadius);
-            session.ZoneElements[(int)HitHudZone.LeftUpperArm] = lUpperArm;
-            session.ZoneElements[(int)HitHudZone.LeftForearm] = lForearm;
+            // 底部极紧凑摘要行：{目标昵称} · {命中数}发 共{总伤害}
+            DisplayText footerLabel = hudRoot.AddText(state.BuildCompactFooterText());
+            ConfigureText(footerLabel, FontType.Default, FontStyle.Normal, metrics.SummaryFontSize, FooterTextColor);
+            footerLabel.Spacing.MarginTop = new Length(metrics.BottomTextGap, LengthUnit.Pixel);
+            session.FooterText = footerLabel;
+            session.LastFooterText = footerLabel.Content;
 
-            // 第 3 行：目标右腿（观察者左侧）+ 目标左腿（观察者右侧）
-            DisplayElement legRow = bodyRoot.AddElement();
-            legRow.Flex.Direction = FlexDirection.Row;
-            legRow.Align.JustifyContent = Justify.Center;
-            legRow.Align.AlignItems = Align.FlexStart;
-
-            // 目标右腿（屏幕左侧）
-            DisplayElement rightLegCol = legRow.AddElement();
-            rightLegCol.Flex.Direction = FlexDirection.Column;
-            rightLegCol.Align.AlignItems = Align.Center;
-            rightLegCol.Spacing.MarginRight = new Length(metrics.LimbGap, LengthUnit.Pixel);
-            DisplayElement rThigh = CreateZoneBlock(rightLegCol, metrics.ThighWidth, metrics.ThighHeight, metrics.PartRadius);
-            rThigh.Spacing.MarginBottom = new Length(metrics.PartGap, LengthUnit.Pixel);
-            DisplayElement rCalf = CreateZoneBlock(rightLegCol, metrics.CalfWidth, metrics.CalfHeight, metrics.PartRadius);
-            session.ZoneElements[(int)HitHudZone.RightThigh] = rThigh;
-            session.ZoneElements[(int)HitHudZone.RightCalf] = rCalf;
-
-            // 目标左腿（屏幕右侧）
-            DisplayElement leftLegCol = legRow.AddElement();
-            leftLegCol.Flex.Direction = FlexDirection.Column;
-            leftLegCol.Align.AlignItems = Align.Center;
-            DisplayElement lThigh = CreateZoneBlock(leftLegCol, metrics.ThighWidth, metrics.ThighHeight, metrics.PartRadius);
-            lThigh.Spacing.MarginBottom = new Length(metrics.PartGap, LengthUnit.Pixel);
-            DisplayElement lCalf = CreateZoneBlock(leftLegCol, metrics.CalfWidth, metrics.CalfHeight, metrics.PartRadius);
-            session.ZoneElements[(int)HitHudZone.LeftThigh] = lThigh;
-            session.ZoneElements[(int)HitHudZone.LeftCalf] = lCalf;
-
-            // 底部紧凑摘要行
-            DisplayText summaryLabel = card.AddText(state.BuildSummaryText());
-            ConfigureText(summaryLabel, FontType.Default, FontStyle.Normal, metrics.SummaryFontSize, SummaryTextColor);
-            session.SummaryText = summaryLabel;
-            session.LastSummaryText = summaryLabel.Content;
-
-            // 先写入初始部位配色与边框，再下发 Spawn
+            // 先写入初始 11 区部位高亮颜色，再下发 Spawn
             ApplyZoneColors(session);
 
             // 客户端构造握手后补齐非零 SortOrder（规避 15.0 beta 初次 ConstructCanvasMessage 未写入 sortingOrder）
@@ -439,18 +381,6 @@ public static class HitboxDisplayKitHudService
         }
     }
 
-    private static DisplayElement CreateZoneBlock(DisplayElement parent, float width, float height, float radius)
-    {
-        DisplayElement block = parent.AddElement();
-        block.Size.Width = new Length(width, LengthUnit.Pixel);
-        block.Size.Height = new Length(height, LengthUnit.Pixel);
-        block.Border.Radius = new Length(radius, LengthUnit.Pixel);
-        block.Border.Width = 1f;
-        block.Background.Color = UnhitFillColor;
-        block.Border.Color = UnhitBorderColor;
-        return block;
-    }
-
     private static void ConfigureText(DisplayText label, FontType font, FontStyle style, float sizePx, Color color)
     {
         // 显式写入 Font 以规避 15.0 beta TextData 的脏位反转缺陷
@@ -460,19 +390,13 @@ public static class HitboxDisplayKitHudService
         label.Text.Color = color;
         label.Text.Align = TextAnchor.MiddleCenter;
         label.Text.Wrap = WhiteSpace.NoWrap;
+        label.Text.TextShadow = TextDropShadow;
         label.Display.Overflow = Overflow.Hidden;
     }
 
     private static void ApplyVisualDiff(PlayerHudSession session, bool forceOpacity)
     {
         HitHudSessionState state = session.State;
-
-        string targetText = state.BuildTargetText();
-        if (!string.Equals(session.LastTargetText, targetText, StringComparison.Ordinal))
-        {
-            session.TargetText.Content = targetText;
-            session.LastTargetText = targetText;
-        }
 
         string detailText = state.BuildHitDetailText();
         if (!string.Equals(session.LastHitDetailText, detailText, StringComparison.Ordinal))
@@ -488,18 +412,18 @@ public static class HitboxDisplayKitHudService
             session.DetailStyleInitialized = true;
         }
 
-        string summaryText = state.BuildSummaryText();
-        if (!string.Equals(session.LastSummaryText, summaryText, StringComparison.Ordinal))
+        string footerText = state.BuildCompactFooterText();
+        if (!string.Equals(session.LastFooterText, footerText, StringComparison.Ordinal))
         {
-            session.SummaryText.Content = summaryText;
-            session.LastSummaryText = summaryText;
+            session.FooterText.Content = footerText;
+            session.LastFooterText = footerText;
         }
 
         ApplyZoneColors(session);
 
         if (forceOpacity || ShouldSyncOpacity(session.LastAppliedOpacity, state.Opacity))
         {
-            session.Card.Display.Opacity = state.Opacity;
+            session.HudRoot.Display.Opacity = state.Opacity;
             session.LastAppliedOpacity = state.Opacity;
         }
     }
@@ -513,45 +437,28 @@ public static class HitboxDisplayKitHudService
             if (session.ZoneStateInitialized[i] && session.LastAppliedZoneStates[i] == nextState)
                 continue;
 
-            DisplayElement block = session.ZoneElements[i];
-            GetZoneColors(nextState, out Color fill, out Color border, out float borderWidth);
-            block.Background.Color = fill;
-            block.Border.Color = border;
-            block.Border.Width = borderWidth;
+            Color fill = GetZoneColor(nextState);
+            List<DisplayElement> slices = session.ZoneSlices[i];
+            for (int j = 0; j < slices.Count; j++)
+                slices[j].Background.Color = fill;
 
             session.LastAppliedZoneStates[i] = nextState;
             session.ZoneStateInitialized[i] = true;
         }
     }
 
-    private static void GetZoneColors(
-        HitHudZoneVisualState visualState,
-        out Color fill,
-        out Color border,
-        out float borderWidth)
+    private static Color GetZoneColor(HitHudZoneVisualState visualState)
     {
         switch (visualState)
         {
             case HitHudZoneVisualState.LatestHeadshot:
-                fill = LatestHeadshotFillColor;
-                border = LatestHeadshotBorderColor;
-                borderWidth = 2f;
-                break;
+                return LatestHeadshotFillColor;
             case HitHudZoneVisualState.LatestHit:
-                fill = LatestHitFillColor;
-                border = LatestHitBorderColor;
-                borderWidth = 1.6f;
-                break;
+                return LatestHitFillColor;
             case HitHudZoneVisualState.PreviouslyHit:
-                fill = PrevHitFillColor;
-                border = PrevHitBorderColor;
-                borderWidth = 1.1f;
-                break;
+                return PrevHitFillColor;
             default:
-                fill = UnhitFillColor;
-                border = UnhitBorderColor;
-                borderWidth = 1f;
-                break;
+                return UnhitFillColor;
         }
     }
 
@@ -642,7 +549,7 @@ public static class HitboxDisplayKitHudService
                 {
                     try
                     {
-                        session.Card.Display.Opacity = 0f;
+                        session.HudRoot.Display.Opacity = 0f;
                         session.LastAppliedOpacity = 0f;
                     }
                     catch { }
@@ -656,7 +563,7 @@ public static class HitboxDisplayKitHudService
             {
                 try
                 {
-                    session.Card.Display.Opacity = tick.Opacity;
+                    session.HudRoot.Display.Opacity = tick.Opacity;
                     session.LastAppliedOpacity = tick.Opacity;
                 }
                 catch
