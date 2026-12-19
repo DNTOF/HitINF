@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>HitINF.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- 链接 HitINF 纯逻辑、公开 API 与内置可选桥接源文件（零 Unity / LabAPI / Harmony 依赖） -->
+  <ItemGroup>
+    <Compile Include="..\..\HitINF\Hitbox11Config.cs" Link="Source\Hitbox11Config.cs" />
+    <Compile Include="..\..\HitINF\Hitbox11Log.cs" Link="Source\Hitbox11Log.cs" />
+    <Compile Include="..\..\HitINF\Api\HitInfModels.cs" Link="Source\Api\HitInfModels.cs" />
+    <Compile Include="..\..\HitINF\Api\HitInfApi.cs" Link="Source\Api\HitInfApi.cs" />
+    <Compile Include="..\..\HitINF\Bridge\BridgeModels.cs" Link="Source\Bridge\BridgeModels.cs" />
+    <Compile Include="..\..\HitINF\Bridge\IBridgeLogger.cs" Link="Source\Bridge\IBridgeLogger.cs" />
+    <Compile Include="..\..\HitINF\Bridge\SlDataApiBridgeAdapter.cs" Link="Source\Bridge\SlDataApiBridgeAdapter.cs" />
+    <Compile Include="..\..\HitINF\Bridge\HitInfSlDataApiBridge.cs" Link="Source\Bridge\HitInfSlDataApiBridge.cs" />
+    <Compile Include="..\..\HitINF\Services\Hitbox11Localization.cs" Link="Source\Services\Hitbox11Localization.cs" />
+    <Compile Include="..\..\HitINF\Services\HitboxReflectionHelper.cs" Link="Source\Services\HitboxReflectionHelper.cs" />
+    <Compile Include="..\..\HitINF\Services\HitboxFineEventQueue.cs" Link="Source\Services\HitboxFineEventQueue.cs" />
+    <Compile Include="..\..\HitINF\Services\HitboxStatsPolicy.cs" Link="Source\Services\HitboxStatsPolicy.cs" />
+    <Compile Include="..\..\HitINF\Services\HitboxStatsService.cs" Link="Source\Services\HitboxStatsService.cs" />
+  </ItemGroup>
+
+</Project>
