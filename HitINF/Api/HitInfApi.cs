@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using HitINF.Bridge;
 using HitINF.Services;
 using Newtonsoft.Json.Linq;
@@ -30,7 +31,7 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
     private readonly IHitInfRuntimeProvider _provider;
     private readonly Func<DateTime> _utcNow;
     private readonly HitboxStatsService _subscribedService;
-    private bool _disposed;
+    private int _disposed;
 
     public HitInfApiHost(IHitInfRuntimeProvider provider, Func<DateTime>? utcNow = null)
     {
@@ -91,8 +92,7 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _subscribedService.HitRecorded -= OnServiceHitRecorded;
         _subscribedService.RoundStatsArchived -= OnServiceRoundStatsArchived;
         _subscribedService.StatsReset -= OnServiceStatsReset;
@@ -100,6 +100,7 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
 
     private void OnServiceHitRecorded(HitRecordedEventArgs args)
     {
+        if (args == null || Volatile.Read(ref _disposed) != 0) return;
         SafeInvoke(HitRecorded, args, nameof(HitRecorded));
         if (ReferenceEquals(HitInfApi.CurrentHost, this))
             HitInfApi.RaiseStaticHitRecorded(args);
@@ -107,6 +108,7 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
 
     private void OnServiceRoundStatsArchived(RoundStatsArchivedEventArgs args)
     {
+        if (args == null || Volatile.Read(ref _disposed) != 0) return;
         SafeInvoke(RoundStatsArchived, args, nameof(RoundStatsArchived));
         if (ReferenceEquals(HitInfApi.CurrentHost, this))
             HitInfApi.RaiseStaticRoundStatsArchived(args);
@@ -114,6 +116,7 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
 
     private void OnServiceStatsReset(StatsResetEventArgs args)
     {
+        if (args == null || Volatile.Read(ref _disposed) != 0) return;
         SafeInvoke(StatsReset, args, nameof(StatsReset));
         if (ReferenceEquals(HitInfApi.CurrentHost, this))
             HitInfApi.RaiseStaticStatsReset(args);
@@ -145,15 +148,15 @@ public sealed class HitInfApiHost : IHitInfApi, IDisposable
 /// </summary>
 public static class HitInfApi
 {
-    private static volatile HitInfApiHost? _current;
+    private static HitInfApiHost? _current;
 
     /// <summary>当前是否已绑定运行中的 HitINF 插件实例。</summary>
-    public static bool IsAvailable => _current != null;
+    public static bool IsAvailable => Volatile.Read(ref _current) != null;
 
     /// <summary>当前公开 API 实例（插件未启用时为 null）。</summary>
-    public static IHitInfApi? Current => _current;
+    public static IHitInfApi? Current => Volatile.Read(ref _current);
 
-    internal static HitInfApiHost? CurrentHost => _current;
+    internal static HitInfApiHost? CurrentHost => Volatile.Read(ref _current);
 
     public static event Action<HitRecordedEventArgs>? HitRecorded;
     public static event Action<RoundStatsArchivedEventArgs>? RoundStatsArchived;
@@ -161,48 +164,60 @@ public static class HitInfApi
 
     public static void Attach(HitInfApiHost host)
     {
-        _current = host ?? throw new ArgumentNullException(nameof(host));
+        if (host == null) throw new ArgumentNullException(nameof(host));
+        Interlocked.Exchange(ref _current, host);
     }
 
     public static void Detach(HitInfApiHost? expected = null)
     {
-        if (expected == null || ReferenceEquals(_current, expected))
-            _current = null;
+        if (expected == null)
+            Interlocked.Exchange(ref _current, null);
+        else
+            Interlocked.CompareExchange(ref _current, null, expected);
     }
 
-    public static HitInfStatusSnapshot? GetStatusSnapshot() => _current?.GetStatusSnapshot();
+    public static HitInfStatusSnapshot? GetStatusSnapshot() => Volatile.Read(ref _current)?.GetStatusSnapshot();
 
-    public static HitZoneSummarySnapshot? GetSummarySnapshot() => _current?.GetSummarySnapshot();
+    public static HitZoneSummarySnapshot? GetSummarySnapshot() => Volatile.Read(ref _current)?.GetSummarySnapshot();
 
     public static PlayerHitStatsSnapshot? GetPlayerSnapshot(int? playerId = null, string? userId = null) =>
-        _current?.GetPlayerSnapshot(playerId, userId);
+        Volatile.Read(ref _current)?.GetPlayerSnapshot(playerId, userId);
 
     public static IReadOnlyList<PlayerHitStatsSnapshot> GetAllPlayersSnapshot() =>
-        _current?.GetAllPlayersSnapshot() ?? Array.Empty<PlayerHitStatsSnapshot>();
+        Volatile.Read(ref _current)?.GetAllPlayersSnapshot() ?? Array.Empty<PlayerHitStatsSnapshot>();
 
     public static IReadOnlyList<WeaponHitStatsSnapshot> GetWeaponsSnapshot() =>
-        _current?.GetWeaponsSnapshot() ?? Array.Empty<WeaponHitStatsSnapshot>();
+        Volatile.Read(ref _current)?.GetWeaponsSnapshot() ?? Array.Empty<WeaponHitStatsSnapshot>();
 
     public static IReadOnlyList<HitRecordSnapshot> GetRecentHits(int maxCount = 50) =>
-        _current?.GetRecentHits(maxCount) ?? Array.Empty<HitRecordSnapshot>();
+        Volatile.Read(ref _current)?.GetRecentHits(maxCount) ?? Array.Empty<HitRecordSnapshot>();
 
     public static JArray GetHistorySnapshotJson() =>
-        _current?.GetHistorySnapshotJson() ?? new JArray();
+        Volatile.Read(ref _current)?.GetHistorySnapshotJson() ?? new JArray();
 
     public static HitboxClassification Classify(HitboxCoarse coarse, HitboxFineHint? hint = null) =>
         HitboxStatsPolicy.Classify(coarse, hint);
 
     public static void ResetStats(bool archivePrevious = false, bool clearHistory = false) =>
-        _current?.ResetStats(archivePrevious, clearHistory);
+        Volatile.Read(ref _current)?.ResetStats(archivePrevious, clearHistory);
 
-    internal static void RaiseStaticHitRecorded(HitRecordedEventArgs args) =>
+    internal static void RaiseStaticHitRecorded(HitRecordedEventArgs args)
+    {
+        if (args == null) return;
         SafeInvokeStatic(HitRecorded, args, nameof(HitRecorded));
+    }
 
-    internal static void RaiseStaticRoundStatsArchived(RoundStatsArchivedEventArgs args) =>
+    internal static void RaiseStaticRoundStatsArchived(RoundStatsArchivedEventArgs args)
+    {
+        if (args == null) return;
         SafeInvokeStatic(RoundStatsArchived, args, nameof(RoundStatsArchived));
+    }
 
-    internal static void RaiseStaticStatsReset(StatsResetEventArgs args) =>
+    internal static void RaiseStaticStatsReset(StatsResetEventArgs args)
+    {
+        if (args == null) return;
         SafeInvokeStatic(StatsReset, args, nameof(StatsReset));
+    }
 
     private static void SafeInvokeStatic<T>(Action<T>? handler, T arg, string eventName)
     {

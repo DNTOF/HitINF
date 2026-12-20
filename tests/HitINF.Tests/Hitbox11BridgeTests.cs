@@ -380,4 +380,46 @@ public sealed class Hitbox11BridgeTests : IDisposable
         Assert.True(bridge.Detach());
         Assert.Null(FakeLegacyHitboxRegistry.Get("hitinf"));
     }
+
+    [Theory]
+    [InlineData("player_id=%ZZ")]
+    [InlineData("player_id=%2")]
+    [InlineData("player_id=%")]
+    [InlineData("userid=%E0%2")]
+    [InlineData("%ZZ=1&player_id=10")]
+    public void StatsRoute_MalformedPercentEncoding_ReturnsInvalidArgumentWithoutThrowing(string query)
+    {
+        var cfg = new Hitbox11Config { SlDataApiBridgeEnabled = true };
+        var runtime = new FakeHitboxRuntime(cfg);
+        using var bridge = new HitInfSlDataApiBridge(runtime, typeof(FakeHitboxRegistry), version: "1.0.0");
+        Assert.Equal(BridgeMode.AttachedFull, bridge.Attach().Mode);
+
+        AdaptedRoute statsRoute = FakeHitboxRegistry.Get("hitinf")!.Routes.Single(r => r.Path == "stats");
+        JObject resp = JObject.Parse(statsRoute.Handler!(new AdaptedRouteRequest
+        {
+            PluginId = "hitinf",
+            Path = "stats",
+            Query = query,
+        })!);
+
+        Assert.False(resp["success"]!.Value<bool>());
+        Assert.Equal(Hitbox11Localization.CodeInvalidArgument, resp["code"]!.ToString());
+    }
+
+    [Fact]
+    public void Bridge_DisablingConfigAndReattaching_DetachesExistingRegistration()
+    {
+        var cfg = new Hitbox11Config { SlDataApiBridgeEnabled = true };
+        var runtime = new FakeHitboxRuntime(cfg);
+        using var bridge = new HitInfSlDataApiBridge(runtime, typeof(FakeHitboxRegistry), version: "1.0.0");
+
+        Assert.Equal(BridgeMode.AttachedFull, bridge.Attach().Mode);
+        Assert.NotNull(FakeHitboxRegistry.Get("hitinf"));
+
+        cfg.SlDataApiBridgeEnabled = false;
+        BridgeAttachResult res = bridge.Attach();
+        Assert.Equal(BridgeMode.Standalone, res.Mode);
+        Assert.False(bridge.IsAttached);
+        Assert.Null(FakeHitboxRegistry.Get("hitinf"));
+    }
 }

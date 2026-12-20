@@ -181,4 +181,32 @@ public sealed class HitInfApiTests : IDisposable
 
         Assert.False(HitInfApi.IsAvailable);
     }
+
+    [Fact]
+    public void StaticFacade_DetachWithOldHostDoesNotClearNewHost_AndDisposedHostStopsForwarding()
+    {
+        var rt1 = new FakeHitInfRuntime();
+        var rt2 = new FakeHitInfRuntime();
+        using var host1 = new HitInfApiHost(rt1);
+        using var host2 = new HitInfApiHost(rt2);
+
+        int host1Events = 0;
+        host1.HitRecorded += _ => host1Events++;
+
+        HitInfApi.Attach(host1);
+        HitInfApi.Attach(host2);
+        HitInfApi.Detach(host1);
+        Assert.True(HitInfApi.IsAvailable);
+        Assert.Same(host2, HitInfApi.Current);
+
+        host1.Dispose();
+        rt1.Service.RecordHit(
+            new HitboxPlayerKey(1, "a@steam", "A"),
+            new HitboxPlayerKey(2, "b@steam", "B"),
+            "GunAK", 20.0, HitboxCoarse.Body, new HitboxFineHint("Chest"));
+        Assert.Equal(0, host1Events);
+
+        HitInfApi.Detach(host2);
+        Assert.False(HitInfApi.IsAvailable);
+    }
 }

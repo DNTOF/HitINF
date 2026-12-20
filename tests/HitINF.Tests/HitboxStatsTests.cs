@@ -788,4 +788,118 @@ public class HitboxStatsTests : IDisposable
         Assert.Contains("hitbox_stats_enabled", diff.Applied);
         Assert.Empty(diff.RestartRequired);
     }
+
+    [Fact]
+    public void ServiceEvents_IsolateThrowingSubscriberForRecordArchiveAndReset()
+    {
+        var svc = new HitboxStatsService(maxHistoryRounds: 3);
+        int hitReceived = 0;
+        int archiveReceived = 0;
+        int resetReceived = 0;
+
+        svc.HitRecorded += _ => throw new InvalidOperationException("hit boom");
+        svc.HitRecorded += _ => hitReceived++;
+        svc.RoundStatsArchived += _ => throw new InvalidOperationException("archive boom");
+        svc.RoundStatsArchived += _ => archiveReceived++;
+        svc.StatsReset += _ => throw new InvalidOperationException("reset boom");
+        svc.StatsReset += _ => resetReceived++;
+
+        var p1 = new HitboxPlayerKey(1, "u1@steam", "A");
+        var p2 = new HitboxPlayerKey(2, "u2@steam", "B");
+
+        HitboxClassification cls = svc.RecordHit(p1, p2, "GunAK", 25.0, HitboxCoarse.Body, new HitboxFineHint("Chest"));
+        Assert.Equal(HitboxStatsPolicy.FineChest, cls.FineZone);
+        Assert.Equal(1, hitReceived);
+
+        svc.ArchiveCurrentRound("active");
+        Assert.Equal(1, archiveReceived);
+        Assert.Equal(1, svc.HistoryCount);
+
+        svc.Reset(clearHistory: false);
+        Assert.Equal(1, resetReceived);
+    }
+
+    [Fact]
+    public void ConcurrentRecordSnapshotArchiveAndReset_MaintainsConsistentHistory()
+    {
+        var svc = new HitboxStatsService(maxHistoryRounds: 8);
+        int badSnapshots = 0;
+        int archivedTotalZero = 0;
+
+        svc.RoundStatsArchived += e =>
+        {
+            if (e.Summary.TotalHits <= 0)
+                Interlocked.Increment(ref archivedTotalZero);
+        };
+
+        using var stop = new CancellationTokenSource();
+        var writer = new Thread(() =>
+        {
+            for (int i = 0; i < 300; i++)
+            {
+                svc.RecordHit(
+                    new HitboxPlayerKey(1 + (i % 5), $"u{i % 5}@steam", $"P{i % 5}"),
+                    new HitboxPlayerKey(10 + (i % 5), $"v{i % 5}@steam", $"V{i % 5}"),
+                    "GunE11SR",
+                    15.0,
+                    HitboxCoarse.Body,
+                    new HitboxFineHint("Chest"));
+            }
+        }) { IsBackground = true };
+
+        var archiver = new Thread(() =>
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                svc.ArchiveCurrentRound("active");
+                svc.Reset(clearHistory: false);
+                Thread.Yield();
+            }
+        }) { IsBackground = true };
+
+        var reader = new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                JObject snap = svc.BuildSnapshot(includeRecent: true);
+                if (!snap["success"]!.Value<bool>())
+                    Interlocked.Increment(ref badSnapshots);
+                JArray hist = svc.GetHistorySnapshot();
+                foreach (JObject h in hist)
+                {
+                    if (h["summary"]!["total_hits"]!.Value<int>() <= 0)
+                        Interlocked.Increment(ref archivedTotalZero);
+                }
+                Thread.Sleep(1);
+            }
+        }) { IsBackground = true };
+
+        writer.Start();
+        archiver.Start();
+        reader.Start();
+
+        Assert.True(writer.Join(TimeSpan.FromSeconds(10)));
+        Assert.True(archiver.Join(TimeSpan.FromSeconds(10)));
+        stop.Cancel();
+        Assert.True(reader.Join(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(0, Volatile.Read(ref badSnapshots));
+        Assert.Equal(0, Volatile.Read(ref archivedTotalZero));
+    }
+
+    [Fact]
+    public void ConfigReloadDiff_MarksStartupCapacityFieldsAsRestartRequired()
+    {
+        var before = new Hitbox11Config();
+        var after = Hitbox11ConfigReloadDiff.Clone(before);
+        after.MaxPlayers = 300;
+        after.MaxHistoryRounds = 10;
+        after.FineEventQueueLimit = 1024;
+
+        Hitbox11ConfigReloadResult diff = Hitbox11ConfigReloadDiff.Compare(before, after, before);
+        Assert.Contains("max_players", diff.RestartRequired);
+        Assert.Contains("max_history_rounds", diff.RestartRequired);
+        Assert.Contains("fine_event_queue_limit", diff.RestartRequired);
+        Assert.Empty(diff.Applied);
+    }
 }

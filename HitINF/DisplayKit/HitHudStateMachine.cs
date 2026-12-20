@@ -323,7 +323,11 @@ public static class HitHudPolicy
         if (limit == 1)
             return "…";
 
-        return cleaned.Substring(0, limit - 1) + "…";
+        int cut = limit - 1;
+        if (cut > 0 && char.IsHighSurrogate(cleaned[cut - 1]))
+            cut--;
+
+        return cleaned.Substring(0, cut) + "…";
     }
 
     public static string FormatDamageValue(double damage)
@@ -523,6 +527,9 @@ public sealed class HitHudSessionState
 
     public HitHudTickResult Tick(float deltaSeconds, HitHudConfig config)
     {
+        if (Phase == HitHudPhase.Idle)
+            return new HitHudTickResult(false, Opacity, false, Phase);
+
         if (deltaSeconds <= 0f || float.IsNaN(deltaSeconds) || float.IsInfinity(deltaSeconds))
             return new HitHudTickResult(false, Opacity, Phase == HitHudPhase.Finished, Phase);
 

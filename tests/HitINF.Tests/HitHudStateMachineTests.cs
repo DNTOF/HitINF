@@ -476,4 +476,26 @@ public sealed class HitHudStateMachineTests : IDisposable
         Hitbox11Localization.SetLanguage("en");
         Assert.Equal("D-9341 · 1h 18", state.BuildCompactFooterText());
     }
+
+    [Fact]
+    public void IdlePhaseTick_DoesNotReportOpacityChanged()
+    {
+        var state = new HitHudSessionState();
+        HitHudTickResult tick = state.Tick(0.05f, HitHudConfig.Default);
+        Assert.False(tick.OpacityChanged);
+        Assert.Equal(HitHudPhase.Idle, tick.Phase);
+        Assert.Equal(0f, tick.Opacity);
+        Assert.False(tick.Completed);
+    }
+
+    [Fact]
+    public void TruncateNickname_PreservesUtf16SurrogatePairsWithoutSplitting()
+    {
+        // 5 ASCII chars + 1 emoji (2 UTF-16 code units) + extra text, truncated to maxChars=7
+        string raw = "Alpha😀Beta";
+        string truncated = HitHudPolicy.TruncateNickname(raw, maxChars: 7);
+        Assert.EndsWith("…", truncated);
+        for (int i = 0; i < truncated.Length; i++)
+            Assert.False(char.IsHighSurrogate(truncated[i]) && (i + 1 >= truncated.Length || !char.IsLowSurrogate(truncated[i + 1])));
+    }
 }

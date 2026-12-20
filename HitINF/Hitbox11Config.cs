@@ -95,6 +95,13 @@ public static class Hitbox11ConfigReloadDiff
     public static readonly HashSet<string> RestartOnly = new HashSet<string>(StringComparer.Ordinal)
     {
         "sl_data_api_bridge_enabled",
+        "fine_event_pair_window_ms",
+        "fine_event_max_per_pair",
+        "fine_event_queue_limit",
+        "max_history_rounds",
+        "max_players",
+        "max_weapons",
+        "max_recent",
     };
 
     public static string ToYamlKey(string propertyName)
