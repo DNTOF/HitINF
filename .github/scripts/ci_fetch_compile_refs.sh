@@ -9,6 +9,7 @@ ROOT="${SCPSL_INSTALL_DIR:-${RUNNER_TEMP:-/tmp}/scpsl-server}"
 STEAMCMD_DIR="${STEAMCMD_DIR:-${RUNNER_TEMP:-/tmp}/steamcmd}"
 LABAPI_DIR="${LABAPI_DIR:-${RUNNER_TEMP:-/tmp}/labapi}"
 BETA="${SCPSL_STEAM_BETA:-public-beta}"
+export LABAPI_DIR
 
 if command -v sudo >/dev/null 2>&1; then
   sudo dpkg --add-architecture i386 || true
