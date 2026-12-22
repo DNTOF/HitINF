@@ -356,12 +356,19 @@ public static class HitboxStatsBridge
                 hint);
 
 #if SCPSL15
-            HitboxDisplayKitHudService.NotifyHit(
-                attacker,
-                victimKey.ResolveStorageKey(),
-                victimKey.Nickname,
-                classification,
-                damage);
+            try
+            {
+                HitboxDisplayKitHudService.NotifyHit(
+                    attacker,
+                    victimKey.ResolveStorageKey(),
+                    victimKey.Nickname,
+                    classification,
+                    damage);
+            }
+            catch (Exception hudEx)
+            {
+                Hitbox11Log.Debug($"[HitINF] DisplayKit HUD 通知失败（统计已记录）: {hudEx.Message}");
+            }
 #endif
         }
         catch (Exception ex)

@@ -17,8 +17,9 @@ namespace HitINF;
 /// <summary>
 /// HitINF 独立 LabAPI 插件入口：
 ///   - 统计人类枪械 11 区细分命中（头、胸、腹、左右上臂、左右前臂、左右大腿、左右小腿）；
-///   - 通过 <see cref="HitInfApi"/> 向第三方 LabAPI 插件开放强类型快照查询与实时命中事件（含后续 DisplayKit 11 区绘制扩展点）；
-///   - 不依赖 SLDataAPI 即可独立运行；同进程存在 SLDataAPI 且允许桥接时自动挂载为 hitinf。
+///   - 通过 <see cref="HitInfApi"/> 向第三方 LabAPI 插件开放强类型快照查询与实时命中事件；
+///   - 不依赖 SLDataAPI 即可独立运行；同进程存在 SLDataAPI 且允许桥接时自动挂载为 hitinf；
+///   - DisplayKit HUD 初始化失败时不影响 11 区统计与公开 API。
 /// </summary>
 public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Config>
 {
@@ -52,7 +53,14 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
 
         HitboxStatsBridge.Enable(cfg);
 #if SCPSL15
-        HitboxDisplayKitHudService.Enable(cfg);
+        try
+        {
+            HitboxDisplayKitHudService.Enable(cfg);
+        }
+        catch (Exception ex)
+        {
+            Hitbox11Log.Warn($"[HitINF] DisplayKit HUD 初始化失败，11 区统计与公开 API 继续独立运行: {ex.Message}");
+        }
 #endif
 
         LabApi.Events.Handlers.ServerEvents.WaitingForPlayers += OnWaitingForPlayers;
@@ -64,12 +72,21 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
 
         if (cfg.SlDataApiBridgeEnabled)
         {
-            var runtime = new LiveHitbox11BridgeRuntime(this);
-            _bridge = new HitInfSlDataApiBridge(runtime, Version.ToString(3));
-            _bridge.Attach();
+            try
+            {
+                var runtime = new LiveHitbox11BridgeRuntime(this);
+                _bridge = new HitInfSlDataApiBridge(runtime, Version.ToString(3));
+                _bridge.Attach();
+            }
+            catch (Exception ex)
+            {
+                Hitbox11Log.Warn($"[HitINF] 可选 SLDataAPI 桥接启动失败，继续以独立模式运行: {ex.Message}");
+                SafeExecute(() => _bridge?.Dispose());
+                _bridge = null;
+            }
         }
 
-        Hitbox11Log.Info($"[HitINF] 插件已启用（enabled={cfg.HitboxStatsEnabled}, fine={HitboxStatsBridge.ResolveFineCaptureStatus()}, bridge={_bridge?.Mode.ToString() ?? "Disabled"}）");
+        Hitbox11Log.Info($"[HitINF] 插件已启用（enabled={cfg.HitboxStatsEnabled}, fine={HitboxStatsBridge.ResolveFineCaptureStatus()}, bridge={_bridge?.Mode.ToString() ?? "Standalone"}）");
     }
 
     public override void Disable()
@@ -113,7 +130,8 @@ public sealed class Plugin : LabApi.Loader.Features.Plugins.Plugin<Hitbox11Confi
 
             HitboxStatsBridge.OnConfigReloaded(Config);
 #if SCPSL15
-            HitboxDisplayKitHudService.OnConfigReloaded(Config);
+            try { HitboxDisplayKitHudService.OnConfigReloaded(Config); }
+            catch (Exception ex) { Hitbox11Log.Debug($"[HitINF] DisplayKit HUD 热重载异常（忽略）: {ex.Message}"); }
 #endif
             if (diff.Applied.Count > 0)
                 Hitbox11Log.Info($"[HitINF] 配置已热重载并立即生效: {string.Join(", ", diff.Applied)}");

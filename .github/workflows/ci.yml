@@ -1,0 +1,93 @@
+# Copyright (C) 2026 DNT_OF
+# SPDX-License-Identifier: Apache-2.0
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hitinf-ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  SCPSL_STEAM_BETA: public-beta
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Fetch SCP:SL 15.0 / LabAPI compile references
+        run: bash .github/scripts/ci_fetch_compile_refs.sh
+
+      - name: Build HitINF (Release)
+        run: |
+          set -euo pipefail
+          chmod +x .github/scripts/ci_fetch_compile_refs.sh
+          dotnet build HitINF/HitINF.csproj -c Release \
+            -p:SCPSL_DIR="${SCPSL_DIR}" \
+            -p:LABAPI_DIR="${LABAPI_DIR}" \
+            -p:EnableSourceControlManagerQueries=false
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          dotnet test tests/HitINF.Tests/HitINF.Tests.csproj -c Release \
+            -p:EnableSourceControlManagerQueries=false \
+            --logger "trx;LogFileName=HitINF.Tests.trx" \
+            --results-directory TestResults
+
+      - name: Confirm Managed / game DLLs are not tracked
+        run: |
+          set -euo pipefail
+          tracked="$(git ls-files | grep -Ei '\.(dll|exe|pdb)$' || true)"
+          if [ -n "${tracked}" ]; then
+            echo "仓库跟踪了不应提交的二进制文件：" >&2
+            echo "${tracked}" >&2
+            exit 1
+          fi
+          if git ls-files | grep -Ei 'Managed/|SCPSL_Data/|Assembly-CSharp|LabApi\.dll|0Harmony'; then
+            echo "仓库跟踪了 SCP:SL / LabAPI / Harmony 编译引用。" >&2
+            exit 1
+          fi
+          echo "未跟踪任何 Managed DLL 或游戏程序集。"
+
+      - name: Confirm HitINF.dll has no hard SLDataAPI reference
+        run: python3 .github/scripts/ci_check_assembly_refs.py HitINF/bin/Release/net48/HitINF.dll
+
+      - name: Package standalone release artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          cp HitINF/bin/Release/net48/HitINF.dll artifacts/HitINF.dll
+          (
+            cd artifacts
+            sha256sum HitINF.dll | tee SHA256SUMS.txt
+          )
+          cat artifacts/SHA256SUMS.txt
+
+      - name: Upload standalone release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HitINF-standalone
+          path: |
+            artifacts/HitINF.dll
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error

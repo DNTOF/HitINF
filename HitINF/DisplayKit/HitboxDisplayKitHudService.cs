@@ -81,49 +81,79 @@ public static class HitboxDisplayKitHudService
     private static bool _tickRunning;
     private static CoroutineHandle _tickHandle;
 
-    public static bool IsAvailable => DisplayKitManager.Singleton != null && NetworkServer.active;
+    public static bool IsAvailable
+    {
+        get
+        {
+            try
+            {
+                return DisplayKitManager.Singleton != null && NetworkServer.active;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
 
     public static void Enable(Hitbox11Config? config)
     {
-        _config = HitHudConfig.FromConfig(config);
-
-        if (!_eventsRegistered)
+        try
         {
-            LabApi.Events.Handlers.PlayerEvents.Left += OnPlayerLeft;
-            LabApi.Events.Handlers.PlayerEvents.Death += OnPlayerDeath;
-            LabApi.Events.Handlers.PlayerEvents.ChangedRole += OnPlayerChangedRole;
-            _eventsRegistered = true;
+            _config = HitHudConfig.FromConfig(config);
+
+            if (!_eventsRegistered)
+            {
+                LabApi.Events.Handlers.PlayerEvents.Left += OnPlayerLeft;
+                LabApi.Events.Handlers.PlayerEvents.Death += OnPlayerDeath;
+                LabApi.Events.Handlers.PlayerEvents.ChangedRole += OnPlayerChangedRole;
+                _eventsRegistered = true;
+            }
+
+            if (_config.Enabled && !IsAvailable)
+                Hitbox11Log.Info("[HitINF] DisplayKit HUD 运行时尚未就绪，命中统计与公开 API 继续独立运行。");
+        }
+        catch (Exception ex)
+        {
+            Hitbox11Log.Warn($"[HitINF] DisplayKit HUD 启用失败，11 区统计与公开 API 继续独立运行: {ex.Message}");
         }
     }
 
     public static void OnConfigReloaded(Hitbox11Config? config)
     {
-        HitHudConfig next = HitHudConfig.FromConfig(config);
-        HitHudConfig prev = _config;
-        _config = next;
-
-        if (!next.Enabled)
+        try
         {
-            ClearAll();
-            return;
-        }
+            HitHudConfig next = HitHudConfig.FromConfig(config);
+            HitHudConfig prev = _config;
+            _config = next;
 
-        if (Math.Abs(next.Scale - prev.Scale) > 0.001f)
-        {
-            ClearAll();
-            return;
-        }
-
-        if (next.SortOrder != prev.SortOrder)
-        {
-            foreach (var session in Sessions.Values)
+            if (!next.Enabled)
             {
-                if (session.Destroyed)
-                    continue;
-                session.SortOrder = next.SortOrder;
-                try { session.Canvas.SortOrder = next.SortOrder; }
-                catch { }
+                ClearAll();
+                return;
             }
+
+            if (Math.Abs(next.Scale - prev.Scale) > 0.001f)
+            {
+                ClearAll();
+                return;
+            }
+
+            if (next.SortOrder != prev.SortOrder)
+            {
+                foreach (var session in Sessions.Values)
+                {
+                    if (session.Destroyed)
+                        continue;
+                    session.SortOrder = next.SortOrder;
+                    try { session.Canvas.SortOrder = next.SortOrder; }
+                    catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Hitbox11Log.Debug($"[HitINF] DisplayKit HUD 热重载异常（忽略）: {ex.Message}");
         }
     }
 

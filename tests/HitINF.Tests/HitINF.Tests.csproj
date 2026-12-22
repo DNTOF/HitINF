@@ -32,6 +32,7 @@
     <Compile Include="..\..\HitINF\Services\HitboxFineEventQueue.cs" Link="Source\Services\HitboxFineEventQueue.cs" />
     <Compile Include="..\..\HitINF\Services\HitboxStatsPolicy.cs" Link="Source\Services\HitboxStatsPolicy.cs" />
     <Compile Include="..\..\HitINF\Services\HitboxStatsService.cs" Link="Source\Services\HitboxStatsService.cs" />
+    <Compile Include="..\..\HitINF\Services\HitInfStandaloneRuntime.cs" Link="Source\Services\HitInfStandaloneRuntime.cs" />
     <Compile Include="..\..\HitINF\DisplayKit\HitHudSilhouetteData.cs" Link="Source\DisplayKit\HitHudSilhouetteData.cs" />
     <Compile Include="..\..\HitINF\DisplayKit\HitHudStateMachine.cs" Link="Source\DisplayKit\HitHudStateMachine.cs" />
   </ItemGroup>

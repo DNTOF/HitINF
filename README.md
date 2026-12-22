@@ -1,46 +1,47 @@
 # HitINF
 
-面向 **SCP: Secret Laboratory (LabAPI)** 的独立人体 11 区解剖命中统计、游戏内 DisplayKit 11 区命中 HUD 与公开事件/接口插件。
+HitINF 是面向 **SCP: Secret Laboratory 15.0 / LabAPI 2.0** 的独立公开插件，提供人体 **11 区** 命中统计、实时事件、公开 C# API，以及屏幕右下角命中剪影 HUD。
 
 - 项目地址：<https://github.com/DNTOF/HitINF>
 - 作者：DNT_OF
 - 开源协议：[Apache-2.0](LICENSE)
+- 运行形态：单 DLL，默认可独立安装；不要求同时安装 SLDataAPI
 
 ## 核心特性
 
-- **完全独立运行（单 DLL）**：不依附于任何外部业务插件，开箱即用。
-- **人体 11 区解剖级细分统计**：在游戏原生粗分区（`head / body / limb`）基础上，结合 Harmony 前置补丁采集（以及 SCP:SL 15.0 可选原生 `PlayerEvents.HitregApplyingDamage` 事件路径）与几何回退策略，将人类枪械命中细分为 11 个标准部位：
+- **独立运行**：将 `HitINF.dll` 放入 LabAPI 插件目录即可启用 11 区统计、事件与公开 API。
+- **11 区解剖细分**：在原生粗分区（`head / body / limb`）之上，将人类枪械命中细分为：
   - `head`（头）、`chest`（胸）、`stomach`（腹）
   - `left_upper_arm`（左上臂）、`left_forearm`（左前臂）、`right_upper_arm`（右上臂）、`right_forearm`（右前臂）
   - `left_thigh`（左大腿）、`left_calf`（左小腿）、`right_thigh`（右大腿）、`right_calf`（右小腿）
-- **游戏内 DisplayKit 11 区命中 HUD（SCP:SL 15.0）**：在屏幕右下角透明悬浮渲染真实人体解剖轮廓的 11 区扫描线切片剪影，仅向造成命中的真实在线攻击者单播高亮展示。
-- **多维度实时聚合与历史归档**：按全局汇总、玩家造成/承受、武器与最近命中环形缓冲区统计，并在回合结束自动归档有界历史快照。
-- **面向第三方插件的公开 C# API 与事件库**：直接引用 `HitINF.dll` 即可订阅实时 11 区命中事件或读取强类型统计快照。
-- **可选 SLDataAPI 反射桥接**：若同进程安装了 SLDataAPI 且配置开启 `sl_data_api_bridge_enabled`，会自动通过内置反射适配器注册只读与重置端点；未安装 SLDataAPI 时自动以纯独立模式运行。
+- **右下角命中剪影 HUD**：SCP:SL 15.0 下使用游戏内 DisplayKit，向造成命中的真实在线攻击者单播显示紧凑 11 区人体剪影。
+- **公开 C# API 与事件**：第三方插件编译期引用 `HitINF.dll` 即可查询快照或订阅命中事件。
+- **可选集成**：SLDataAPI 桥接与 DisplayKit HUD 均为可选能力；缺席或初始化失败时，统计与 API 继续运行。
 
-## 安装与部署
+## 独立安装
 
-1. 将编译产出的 `HitINF.dll`（以及服务器尚未提供时的 `Newtonsoft.Json.dll`）放入 LabAPI 插件目录（如 `LabAPI/plugins/global/`）。
-2. 确保 LabAPI 依赖目录中具备 `0Harmony.dll`（如使用 Harmony 细分区采集）。
-3. 启动服务器生成默认配置文件，按需调整容量上限、语言、细分区采集方式与 DisplayKit HUD 参数。
+1. 确认服务器为 SCP:SL 15.0，并已启用 LabAPI 2.0。
+2. 将 `HitINF.dll` 放入 LabAPI 插件目录，例如 `LabAPI/plugins/global/`。
+3. 若服务器尚未提供 `Newtonsoft.Json.dll`，将其一并放入插件或依赖目录。
+4. 若启用 Harmony 细分区采集，确认 `LabAPI/dependencies/global/` 中存在 `0Harmony.dll`。
+5. 启动服务器生成默认配置，按需调整统计、语言与 HUD 参数。
 
-## 游戏内 DisplayKit 11 区命中 HUD
+独立安装**不需要** SLDataAPI。未检测到 SLDataAPI 时，HitINF 以 `BridgeMode.Standalone` 运行。
 
-- **适用范围与可见性**：仅在 **SCP:SL 15.0** 构建（`SCPSL_DIR` 存在 `Northwood.SCPSL.dll` 时自动定义 `SCPSL15`）中编译启用；仅向造成有效人类枪械命中的真实在线攻击者**单播**显示，自动排除 Host、NPC、Dummy 与自伤，其他玩家不可见。
-- **界面形态与 11 区真实人体剪影**：
-  - 锚定于玩家屏幕**右下角**（预留底部边距避开游戏原生弹药与物品栏），完全透明悬浮，**无黑底卡片、无矩形外框**，整体尺寸克制。
-  - 中部采用 **11 区真实人体扫描线切片剪影**（真实人体解剖轮廓），部位间保留清晰解剖分界间隙。
-  - 按未命中、同目标此前命中、最新命中与最新爆头分级高亮；若当次命中回退至原生粗分区，则高亮该粗分区对应的部位组。
-  - 顶部显示紧凑的单次命中信息（部位名 + 单次伤害），底部显示当前目标摘要（昵称、命中发数与累计伤害），文本带阴影描边适配明暗环境，并随 `language` 配置在 `zh-CN` / `en` 间切换。
-- **触发、动画与计时逻辑**：
-  - 开枪命中有效人类目标后触发，默认 **0.7 秒**平滑渐显（`EaseOutCubic` 缓动）；
-  - 默认常亮持续 **5.0 秒**；
-  - 到期后默认 **0.5 秒**线性渐隐消失，不瞬间消失；
-  - **连续命中**：实时更新高亮部位、单次伤害与累计数据，并顺延重置常亮计时（渐显阶段连续命中不归零重播；切换攻击目标时自动重置部位高亮与累计统计）；
-  - **渐隐过程中再次命中**：立即取消渐隐，从当前透明度按剩余比例平滑恢复至完全不透明，实时更新显示内容并重新顺延计时；
-  - 攻击者离开、死亡、切换角色、进入等待大厅或回合结束时自动销毁画布；底层仅维护单条共享协程，无活跃会话时自动停止，零空转开销。
+## 游戏内 11 区命中 HUD
 
-### HUD 相关配置项速览
+- **位置与尺寸**：锚定屏幕**右下角**，预留底部边距避开原生弹药与物品栏；透明悬浮，无黑底卡片、无矩形外框，整体尺寸紧凑。
+- **可见性**：仅向造成有效人类枪械命中的真实在线攻击者单播；排除 Host、NPC、Dummy 与自伤。
+- **剪影**：中部为 11 区真实人体扫描线切片剪影；按未命中、同目标此前命中、最新命中与最新爆头分级高亮。细分区回退时高亮对应粗分区部位组。
+- **触发与计时**：
+  - 命中后默认 **0.7 秒**平滑渐显（`EaseOutCubic`）；
+  - 默认常亮停留 **5.0 秒**（可配置）；
+  - 到期后默认 **0.5 秒**渐隐；
+  - **连续命中**：实时更新部位、单次伤害与累计数据，并顺延常亮计时；渐显阶段连续命中不归零重播；
+  - **渐隐中再次命中**：取消渐隐，从当前透明度平滑恢复，并重新顺延计时。
+- **降级**：DisplayKit 运行时未就绪、HUD 被配置关闭或渲染异常时，HitINF 继续记录 11 区统计并保持公开 API 可用。
+
+### HUD 配置速览
 
 | YAML 配置键 | 默认值 | 运行时钳制 | 说明 |
 | --- | --- | --- | --- |
@@ -78,9 +79,9 @@
 | `display_kit_hud_sort_order` | `int` | `50` | 整数 | 即时生效 | 【仅 SCP:SL 15.0】DisplayKit 画布排序层级 `SortOrder`（热重载即时更新活跃画布） |
 | `display_kit_hud_scale` | `float` | `1.0` | 运行时钳制 `0.6`–`1.5` | 即时生效 | 【仅 SCP:SL 15.0】命中 HUD 整体缩放倍率（热重载变更后清空活跃会话，下次命中按新比例重建） |
 
-> **热重载说明**：`sl_data_api_bridge_enabled` 仅在插件启动时读取，修改后**需重启服务器生效**；统计开关、采集路径、日志级别、语言及全部 DisplayKit HUD 参数均支持热重载即时生效；容量上限与配对队列参数（`max_*`、`fine_event_*`）在插件启用初始化时应用，修改后建议重启服务器生效。
+> **热重载说明**：`sl_data_api_bridge_enabled` 仅在插件启动时读取，修改后需重启服务器生效；统计开关、采集路径、日志级别、语言及全部 DisplayKit HUD 参数支持热重载即时生效；容量上限与配对队列参数（`max_*`、`fine_event_*`）在插件启用初始化时应用，修改后建议重启服务器生效。
 
-## 公开 C# API 与事件（第三方 LabAPI 插件集成）
+## 公开 C# API 与事件
 
 第三方插件只需在编译期引用 `HitINF.dll`（`<Private>false</Private>`），即可通过 `HitINF.Api.HitInfApi` 读取强类型快照或订阅实时命中事件：
 
@@ -126,16 +127,18 @@ if (HitInfApi.IsAvailable)
 
 ## 可选 SLDataAPI 桥接
 
-HitINF 不依附于 SLDataAPI。当服务器同时加载 SLDataAPI 且配置启用 `sl_data_api_bridge_enabled` 时，内置反射桥接会自动以插件 ID `hitinf` 注册以下适配能力：
+本节仅在服务器**额外安装**了 SLDataAPI 时适用。HitINF 的独立安装、统计、HUD 与公开 API 都不依赖 SLDataAPI，工程文件也不引用 `SLDataAPI.dll`。
+
+当同进程加载了 SLDataAPI 且 `sl_data_api_bridge_enabled` 为 `true` 时，内置反射桥接会以插件 ID `hitinf` 注册：
 
 - 状态回调与只读查询路由：`status`、`stats`（支持查询参数 `player_id`、`userid` / `user_id`、`recent=1|true`）、`summary`
 - 动作控制路由：`reset`（可选 JSON 请求体 `{"clear_history": true|false}`）
 
-若未安装 SLDataAPI，桥接层自动降级为 `BridgeMode.Standalone`；若宿主 SLDataAPI 不支持动作注册或动作注册被拒绝，则优雅降级为 `BridgeMode.AttachedReadOnly`，不产生任何异常或额外依赖。
+未安装 SLDataAPI 时，桥接层保持 `BridgeMode.Standalone`。若宿主不支持动作注册或动作注册被拒绝，则降级为 `BridgeMode.AttachedReadOnly`。桥接失败不会中断 11 区统计或公开 API。
 
 ## 从源码构建与测试
 
-构建时通过 MSBuild 属性指向本地 SCP:SL 专用服务器 `Managed` 目录与 LabAPI 依赖目录（严禁将游戏程序集提交至仓库）：
+构建时通过 MSBuild 属性指向本地 SCP:SL 15.0 专用服务器 `Managed` 目录与 LabAPI 依赖目录。游戏程序集只作编译引用，不得提交到仓库。
 
 ```bash
 dotnet build HitINF/HitINF.csproj -c Release \
@@ -145,7 +148,9 @@ dotnet build HitINF/HitINF.csproj -c Release \
 dotnet test tests/HitINF.Tests/HitINF.Tests.csproj -c Release
 ```
 
-当 `SCPSL_DIR` 中存在 `Northwood.SCPSL.dll` 时，构建会自动定义 `SCPSL15` 条件编译符号，启用 DisplayKit 11 区命中 HUD 与原生 `PlayerEvents.HitregApplyingDamage` 采集路径。
+当 `SCPSL_DIR` 中存在 `Northwood.SCPSL.dll` 时，构建会自动定义 `SCPSL15`，启用 DisplayKit 11 区命中 HUD 与原生 `PlayerEvents.HitregApplyingDamage` 采集路径。
+
+GitHub Actions 工作流 `.github/workflows/ci.yml` 会在 CI 中拉取 SCP:SL 15.0 / LabAPI 编译引用、构建 Release、运行测试，并上传独立发布制品 `HitINF.dll` 与 `SHA256SUMS.txt`。
 
 ## 开源协议
 
