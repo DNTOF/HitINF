@@ -4,3 +4,9 @@ obj/
 *.user
 *.suo
 *.log
+*.dll
+*.pdb
+Managed/
+SCPSL_Data/
+TestResults/
+artifacts/

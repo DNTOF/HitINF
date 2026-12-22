@@ -109,8 +109,15 @@ public readonly struct HitboxStatsQuery
                     int eq = pair.IndexOf('=');
                     if (eq <= 0)
                         continue;
-                    string k = Uri.UnescapeDataString(pair.Substring(0, eq)).Trim();
-                    string v = Uri.UnescapeDataString(pair.Substring(eq + 1)).Trim();
+                    if (!TrySafeUnescape(pair.Substring(0, eq), out string k) ||
+                        !TrySafeUnescape(pair.Substring(eq + 1), out string v))
+                    {
+                        query = default;
+                        errorMessage = Hitbox11Localization.T(
+                            "查询参数包含非法百分号编码",
+                            "Query parameter contains malformed percent-encoding");
+                        return false;
+                    }
                     if (k.Equals("player_id", StringComparison.OrdinalIgnoreCase))
                         playerIdRaw = v;
                     else if (k.Equals("userid", StringComparison.OrdinalIgnoreCase))
@@ -125,6 +132,42 @@ public readonly struct HitboxStatsQuery
 
         return TryParse(playerIdRaw, userIdRaw, userIdAltRaw, recentRaw, out query, out errorMessage);
     }
+
+    private static bool TrySafeUnescape(string raw, out string decoded)
+    {
+        decoded = "";
+        if (string.IsNullOrEmpty(raw))
+            return true;
+
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '%')
+            {
+                if (i + 2 >= raw.Length || !IsHexDigit(raw[i + 1]) || !IsHexDigit(raw[i + 2]))
+                    return false;
+                i += 2;
+            }
+        }
+
+        try
+        {
+            decoded = Uri.UnescapeDataString(raw).Trim();
+            return true;
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsHexDigit(char c) =>
+        (c >= '0' && c <= '9') ||
+        (c >= 'a' && c <= 'f') ||
+        (c >= 'A' && c <= 'F');
 }
 
 /// <summary>
@@ -262,14 +305,17 @@ public sealed class HitboxStatsService
             }
         }
 
-        HitRecorded?.Invoke(new HitRecordedEventArgs(
-            attackerKey,
-            victimKey,
-            weaponName,
-            damage,
-            classified,
-            hint,
-            nowUtc));
+        SafeInvokeEvent(
+            HitRecorded,
+            new HitRecordedEventArgs(
+                attackerKey,
+                victimKey,
+                weaponName,
+                damage,
+                classified,
+                hint,
+                nowUtc),
+            nameof(HitRecorded));
 
         return classified;
     }
@@ -280,21 +326,23 @@ public sealed class HitboxStatsService
         if (_maxHistoryRounds <= 0)
             return;
 
-        JObject? snapshot = null;
+        int countAfter;
+        HitZoneSummarySnapshot typedSummary;
+        DateTime archivedAtUtc;
         lock (_lock)
         {
             if (_summary.TotalHits <= 0)
                 return;
-        }
 
-        snapshot = BuildSnapshot(includeRecent: false, enabled: true, fineCaptureStatus: fineCaptureStatus, roundStarted: false);
-        snapshot["archived_at_utc"] = _utcNow().ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
+            archivedAtUtc = _utcNow().ToUniversalTime();
+            JObject snapshot = BuildSnapshotLocked(
+                filterPlayerId: null,
+                normalizedUserFilter: null,
+                includeRecent: false,
+                effectiveFineCapture: string.IsNullOrWhiteSpace(fineCaptureStatus) ? "unavailable" : fineCaptureStatus!,
+                roundStarted: false);
+            snapshot["archived_at_utc"] = archivedAtUtc.ToString("o", CultureInfo.InvariantCulture);
 
-        int countAfter;
-        HitZoneSummarySnapshot typedSummary;
-        DateTime archivedAtUtc = _utcNow().ToUniversalTime();
-        lock (_lock)
-        {
             _history.Add(snapshot);
             while (_history.Count > _maxHistoryRounds)
                 _history.RemoveAt(0);
@@ -302,7 +350,10 @@ public sealed class HitboxStatsService
             typedSummary = BuildTypedZoneSummaryLocked(_summary);
         }
 
-        RoundStatsArchived?.Invoke(new RoundStatsArchivedEventArgs(typedSummary, countAfter, archivedAtUtc));
+        SafeInvokeEvent(
+            RoundStatsArchived,
+            new RoundStatsArchivedEventArgs(typedSummary, countAfter, archivedAtUtc),
+            nameof(RoundStatsArchived));
     }
 
     public JArray GetHistorySnapshot()
@@ -331,7 +382,26 @@ public sealed class HitboxStatsService
                 _history.Clear();
         }
 
-        StatsReset?.Invoke(new StatsResetEventArgs(clearHistory, _utcNow().ToUniversalTime()));
+        SafeInvokeEvent(
+            StatsReset,
+            new StatsResetEventArgs(clearHistory, _utcNow().ToUniversalTime()),
+            nameof(StatsReset));
+    }
+
+    private static void SafeInvokeEvent<T>(Action<T>? handler, T args, string eventName)
+    {
+        if (handler == null) return;
+        foreach (Delegate d in handler.GetInvocationList())
+        {
+            try
+            {
+                ((Action<T>)d)(args);
+            }
+            catch (Exception ex)
+            {
+                Hitbox11Log.Warn($"[HitINF] 统计事件 {eventName} 订阅方抛出异常（已隔离）: {ex.Message}");
+            }
+        }
     }
 
     public HitZoneSummarySnapshot GetTypedSummarySnapshot()
@@ -532,89 +602,99 @@ public sealed class HitboxStatsService
 
         lock (_lock)
         {
-            JObject summaryObj = BuildZoneBlockObject(_summary);
-            var weaponArr = new JArray();
-            foreach (WeaponRecord w in _weapons.Values
-                .OrderByDescending(x => x.Hits)
-                .ThenByDescending(x => x.Damage)
-                .ThenBy(x => x.Weapon, StringComparer.Ordinal))
-            {
-                weaponArr.Add(new JObject
-                {
-                    ["weapon"] = w.Weapon,
-                    ["hits"] = w.Hits,
-                    ["damage"] = Round1(w.Damage),
-                    ["headshots"] = w.Headshots,
-                    ["headshot_rate"] = Percent(w.Headshots, w.Hits),
-                });
-            }
-            summaryObj["by_weapon"] = weaponArr;
-
-            var playersArr = new JArray();
-            foreach (PlayerRecord rec in _players.Values
-                .OrderByDescending(p => p.Dealt.TotalHits + p.Taken.TotalHits)
-                .ThenBy(p => p.PlayerId)
-                .ThenBy(p => p.StorageKey, StringComparer.Ordinal))
-            {
-                if (filterPlayerId.HasValue && rec.PlayerId != filterPlayerId.Value)
-                    continue;
-                if (normalizedUserFilter != null &&
-                    !string.Equals(rec.UserId, normalizedUserFilter, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(rec.StorageKey, normalizedUserFilter, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                playersArr.Add(new JObject
-                {
-                    ["player_id"] = rec.PlayerId,
-                    ["user_id"] = rec.UserId,
-                    ["nickname"] = rec.Nickname,
-                    ["dealt"] = BuildZoneBlockObject(rec.Dealt),
-                    ["taken"] = BuildZoneBlockObject(rec.Taken),
-                });
-            }
-
-            var root = new JObject
-            {
-                ["success"] = true,
-                ["lang"] = Hitbox11Localization.Language,
-                ["enabled"] = true,
-                ["fine_capture"] = effectiveFineCapture,
-                ["round_started"] = roundStarted,
-                ["summary"] = summaryObj,
-                ["players"] = playersArr,
-                ["players_truncated"] = _playersOverflow > 0,
-            };
-
-            if (includeRecent)
-            {
-                var recentArr = new JArray();
-                for (int i = 0; i < _recentCount; i++)
-                {
-                    int idx = (_recentHead + i) % _maxRecent;
-                    RecentHitRecord r = _recentRing[idx];
-                    recentArr.Add(new JObject
-                    {
-                        ["time_utc"] = r.TimeUtc.ToString("o", CultureInfo.InvariantCulture),
-                        ["weapon"] = r.Weapon,
-                        ["coarse"] = r.Coarse,
-                        ["fine"] = r.Fine != null ? new JValue(r.Fine) : JValue.CreateNull(),
-                        ["source"] = r.Source,
-                        ["hitbox_name"] = r.HitboxName != null ? new JValue(r.HitboxName) : JValue.CreateNull(),
-                        ["hitbox_index"] = r.HitboxIndex.HasValue ? new JValue(r.HitboxIndex.Value) : JValue.CreateNull(),
-                        ["height_ratio"] = r.HeightRatio.HasValue ? new JValue(Math.Round(r.HeightRatio.Value, 4, MidpointRounding.AwayFromZero)) : JValue.CreateNull(),
-                        ["lateral_m"] = r.LateralMeters.HasValue ? new JValue(Math.Round(r.LateralMeters.Value, 4, MidpointRounding.AwayFromZero)) : JValue.CreateNull(),
-                        ["damage"] = Round1(r.Damage),
-                        ["attacker_player_id"] = r.AttackerPlayerId,
-                        ["attacker_user_id"] = r.AttackerUserId,
-                        ["victim_player_id"] = r.VictimPlayerId,
-                        ["victim_user_id"] = r.VictimUserId,
-                    });
-                }
-                root["recent"] = recentArr;
-            }
-
-            return root;
+            return BuildSnapshotLocked(filterPlayerId, normalizedUserFilter, includeRecent, effectiveFineCapture, roundStarted);
         }
+    }
+
+    private JObject BuildSnapshotLocked(
+        int? filterPlayerId,
+        string? normalizedUserFilter,
+        bool includeRecent,
+        string effectiveFineCapture,
+        bool roundStarted)
+    {
+        JObject summaryObj = BuildZoneBlockObject(_summary);
+        var weaponArr = new JArray();
+        foreach (WeaponRecord w in _weapons.Values
+            .OrderByDescending(x => x.Hits)
+            .ThenByDescending(x => x.Damage)
+            .ThenBy(x => x.Weapon, StringComparer.Ordinal))
+        {
+            weaponArr.Add(new JObject
+            {
+                ["weapon"] = w.Weapon,
+                ["hits"] = w.Hits,
+                ["damage"] = Round1(w.Damage),
+                ["headshots"] = w.Headshots,
+                ["headshot_rate"] = Percent(w.Headshots, w.Hits),
+            });
+        }
+        summaryObj["by_weapon"] = weaponArr;
+
+        var playersArr = new JArray();
+        foreach (PlayerRecord rec in _players.Values
+            .OrderByDescending(p => p.Dealt.TotalHits + p.Taken.TotalHits)
+            .ThenBy(p => p.PlayerId)
+            .ThenBy(p => p.StorageKey, StringComparer.Ordinal))
+        {
+            if (filterPlayerId.HasValue && rec.PlayerId != filterPlayerId.Value)
+                continue;
+            if (normalizedUserFilter != null &&
+                !string.Equals(rec.UserId, normalizedUserFilter, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(rec.StorageKey, normalizedUserFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            playersArr.Add(new JObject
+            {
+                ["player_id"] = rec.PlayerId,
+                ["user_id"] = rec.UserId,
+                ["nickname"] = rec.Nickname,
+                ["dealt"] = BuildZoneBlockObject(rec.Dealt),
+                ["taken"] = BuildZoneBlockObject(rec.Taken),
+            });
+        }
+
+        var root = new JObject
+        {
+            ["success"] = true,
+            ["lang"] = Hitbox11Localization.Language,
+            ["enabled"] = true,
+            ["fine_capture"] = effectiveFineCapture,
+            ["round_started"] = roundStarted,
+            ["summary"] = summaryObj,
+            ["players"] = playersArr,
+            ["players_truncated"] = _playersOverflow > 0,
+        };
+
+        if (includeRecent)
+        {
+            var recentArr = new JArray();
+            for (int i = 0; i < _recentCount; i++)
+            {
+                int idx = (_recentHead + i) % _maxRecent;
+                RecentHitRecord r = _recentRing[idx];
+                recentArr.Add(new JObject
+                {
+                    ["time_utc"] = r.TimeUtc.ToString("o", CultureInfo.InvariantCulture),
+                    ["weapon"] = r.Weapon,
+                    ["coarse"] = r.Coarse,
+                    ["fine"] = r.Fine != null ? new JValue(r.Fine) : JValue.CreateNull(),
+                    ["source"] = r.Source,
+                    ["hitbox_name"] = r.HitboxName != null ? new JValue(r.HitboxName) : JValue.CreateNull(),
+                    ["hitbox_index"] = r.HitboxIndex.HasValue ? new JValue(r.HitboxIndex.Value) : JValue.CreateNull(),
+                    ["height_ratio"] = r.HeightRatio.HasValue ? new JValue(Math.Round(r.HeightRatio.Value, 4, MidpointRounding.AwayFromZero)) : JValue.CreateNull(),
+                    ["lateral_m"] = r.LateralMeters.HasValue ? new JValue(Math.Round(r.LateralMeters.Value, 4, MidpointRounding.AwayFromZero)) : JValue.CreateNull(),
+                    ["damage"] = Round1(r.Damage),
+                    ["attacker_player_id"] = r.AttackerPlayerId,
+                    ["attacker_user_id"] = r.AttackerUserId,
+                    ["victim_player_id"] = r.VictimPlayerId,
+                    ["victim_user_id"] = r.VictimUserId,
+                });
+            }
+            root["recent"] = recentArr;
+        }
+
+        return root;
     }
 
     public JObject BuildCompactSummary(bool enabled = true)

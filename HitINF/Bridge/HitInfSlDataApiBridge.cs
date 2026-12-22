@@ -66,7 +66,11 @@ public sealed class HitInfSlDataApiBridge : IDisposable
     public BridgeAttachResult Attach()
     {
         if (!_runtime.Config.SlDataApiBridgeEnabled)
+        {
+            if (_adapter.IsAttached)
+                _adapter.Detach();
             return BridgeAttachResult.Standalone();
+        }
 
         var registration = new BridgeRegistration
         {

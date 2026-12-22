@@ -8,7 +8,7 @@
     <Version>1.0.0</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <FileVersion>1.0.0.0</FileVersion>
-    <Description>Standalone LabAPI 11-zone anatomical human hitbox statistics and public event library with Harmony fine-hint capture and optional SLDataAPI bridge.</Description>
+    <Description>Independent SCP:SL 15.0 / LabAPI 2.0 plugin for 11-zone human hitbox statistics, public events, and a bottom-right hit silhouette HUD.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/DNTOF/HitINF</RepositoryUrl>
     <PackageProjectUrl>https://github.com/DNTOF/HitINF</PackageProjectUrl>
@@ -19,6 +19,12 @@
     <HasScpSl15Assemblies Condition="Exists('$(SCPSL_DIR)/Northwood.SCPSL.dll')">true</HasScpSl15Assemblies>
     <DefineConstants Condition="'$(HasScpSl15Assemblies)' == 'true'">$(DefineConstants);SCPSL15</DefineConstants>
   </PropertyGroup>
+
+  <Target Name="ValidateHitInfCompileReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(SCPSL_DIR)/Assembly-CSharp.dll')" Text="缺少 SCP:SL Managed 编译引用：请设置 SCPSL_DIR 指向专用服务器 SCPSL_Data/Managed。游戏程序集不得提交到仓库。" />
+    <Error Condition="!Exists('$(SCPSL_DIR)/LabApi.dll') And !Exists('$(SCPSL_DIR)/LabAPI.dll')" Text="缺少 LabApi.dll：请设置 SCPSL_DIR 指向包含 LabAPI 2.0 的 SCP:SL 15.0 Managed 目录。" />
+    <Error Condition="!Exists('$(LABAPI_DIR)/dependencies/global/0Harmony.dll')" Text="缺少 0Harmony.dll：请设置 LABAPI_DIR 指向 LabAPI 目录（dependencies/global/0Harmony.dll）。" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
